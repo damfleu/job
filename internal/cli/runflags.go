@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -200,11 +201,24 @@ func addCwdFlag(cmd *cobra.Command, v *string, usage string) {
 	cmd.Flags().Lookup("cwd").NoOptDefVal = "."
 }
 
-// resolveCwdFlag resolves a --cwd flag value to an absolute path. Returns ""
-// when the flag was not set.
+// resolveCwdFlag resolves a --cwd flag value to an absolute path, expanding
+// leading ~ or ~/. Returns "" when the flag was not set.
 func resolveCwdFlag(val string) (string, error) {
 	if val == "" {
 		return "", nil
+	}
+	if val == "~" || strings.HasPrefix(val, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expanding home directory: %w", err)
+		}
+		if val == "~" {
+			val = home
+		} else {
+			val = filepath.Join(home, val[2:])
+		}
+	} else if strings.HasPrefix(val, "~") {
+		return "", fmt.Errorf("cannot expand %q: only ~ and ~/... are supported", val)
 	}
 	return filepath.Abs(val)
 }

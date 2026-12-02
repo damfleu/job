@@ -255,6 +255,23 @@ func TestRunCwd(t *testing.T) {
 	assert.Equal(t, dir, j.WorkDir)
 }
 
+func TestRunCwdExpandsTilde(t *testing.T) {
+	h := newHarness(t)
+
+	homeDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	subDir := filepath.Join(homeDir, "proj")
+	require.NoError(t, os.Mkdir(subDir, 0o700))
+
+	r := h.runWithEnv(map[string]string{"HOME": homeDir}, "run", "-f", "--cwd=~/proj", "pwd")
+	require.Equal(t, 0, r.exitCode, r.stderr)
+	j := h.lastJob()
+	assert.Equal(t, subDir, j.WorkDir)
+
+	r = h.runWithEnv(map[string]string{"HOME": homeDir}, "run", "-f", "--cwd=~alice/proj", "pwd")
+	assert.NotEqual(t, 0, r.exitCode)
+}
+
 func TestSequenceRunDoesNotUpdateDot(t *testing.T) {
 	h := newHarness(t)
 

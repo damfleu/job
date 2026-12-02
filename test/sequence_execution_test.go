@@ -160,6 +160,15 @@ cwd = "/job-test-missing-step-cwd"
 		require.Equal(t, filepath.Join(dir, "actual"), job.WorkDir)
 		require.Equal(t, 0, *job.ExitCode)
 	}
+
+	homeSub := filepath.Join(dir, "from-home")
+	require.NoError(t, os.Mkdir(homeSub, 0o700))
+	jobs = sequenceJobs(h, h.runWithEnv(map[string]string{"HOME": dir}, "seq", "run", "--cwd=~/from-home", "override"))
+	require.Len(t, jobs, 2)
+	for _, job := range jobs {
+		require.Equal(t, homeSub, job.WorkDir)
+		require.Equal(t, 0, *job.ExitCode)
+	}
 }
 
 func TestSequenceAfterRunsWhenDependencyWasSkipped(t *testing.T) {
