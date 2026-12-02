@@ -3,7 +3,7 @@ package sequence
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -75,9 +75,11 @@ func (d *Definition) Validate() error {
 	return d.validateAcyclic(ids)
 }
 
+var cwdPattern = regexp.MustCompile(`^(/[^\x00]*|~(/[^\x00]*)?|\$([A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})(/[^\x00]*)?)$`)
+
 func validateCWD(cwd *string) error {
-	if cwd != nil && (!filepath.IsAbs(*cwd) || strings.ContainsRune(*cwd, 0)) {
-		return fmt.Errorf("cwd must be an absolute path without NUL, got %q", *cwd)
+	if cwd != nil && !cwdPattern.MatchString(*cwd) {
+		return fmt.Errorf("cwd must be an absolute path (or start with ~, $VAR, or ${VAR}) without NUL, got %q", *cwd)
 	}
 	return nil
 }

@@ -161,9 +161,10 @@ Each step has a unique `id` and either `command` (literal arguments) or `run`
 (passed to `sh -c`). Dependencies reference step IDs: `after_success` requires
 success; `after` waits regardless of exit code. Each run creates fresh job keys.
 
-Set an absolute `cwd` at the sequence or step level; otherwise the invocation
-directory is used. `--cwd [dir]` overrides all steps. `automated` defaults to
-`true` and can also be set at either level.
+Set `cwd` at the sequence or step level (absolute paths, `~`, `~/...`, or
+`$VAR` / `${VAR}` references that expand to an absolute path); otherwise the
+invocation directory is used. `--cwd [dir]` overrides all steps. `automated`
+defaults to `true` and can also be set at either level.
 
 ```sh
 job seq list

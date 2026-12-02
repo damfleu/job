@@ -2,8 +2,10 @@ package core
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"job/internal/db"
 	"job/internal/model"
@@ -102,9 +104,22 @@ func PlanSequence(d *sequence.Definition, invocationDir, workDirOverride string)
 	if workDirOverride != "" && !filepath.IsAbs(workDirOverride) {
 		return nil, fmt.Errorf("working directory override must be absolute")
 	}
-	baseDir := invocationDir
-	if d.CWD != nil {
-		baseDir = *d.CWD
+	var baseDir string
+	var baseDirResolved bool
+	resolveBaseDir := func() (string, error) {
+		if baseDirResolved {
+			return baseDir, nil
+		}
+		baseDir = invocationDir
+		if d.CWD != nil {
+			expanded, err := expandCWD(*d.CWD)
+			if err != nil {
+				return "", fmt.Errorf("sequence cwd: %w", err)
+			}
+			baseDir = expanded
+		}
+		baseDirResolved = true
+		return baseDir, nil
 	}
 	automated := true
 	if d.Automated != nil {
@@ -119,15 +134,26 @@ func PlanSequence(d *sequence.Definition, invocationDir, workDirOverride string)
 	descriptors := make([]RunStep, len(d.Steps))
 	var ready []int
 	for i, step := range d.Steps {
-		run := RunStep{ID: step.ID, Command: append([]string(nil), step.Command...), WorkDir: baseDir, Automated: automated}
+		var workDir string
+		switch {
+		case workDirOverride != "":
+			workDir = workDirOverride
+		case step.CWD != nil:
+			expanded, err := expandCWD(*step.CWD)
+			if err != nil {
+				return nil, fmt.Errorf("step %q: %w", step.ID, err)
+			}
+			workDir = expanded
+		default:
+			var err error
+			workDir, err = resolveBaseDir()
+			if err != nil {
+				return nil, err
+			}
+		}
+		run := RunStep{ID: step.ID, Command: append([]string(nil), step.Command...), WorkDir: workDir, Automated: automated}
 		if step.Run != nil {
 			run.Command = []string{"sh", "-c", *step.Run}
-		}
-		if step.CWD != nil {
-			run.WorkDir = *step.CWD
-		}
-		if workDirOverride != "" {
-			run.WorkDir = workDirOverride
 		}
 		if step.Automated != nil {
 			run.Automated = *step.Automated
@@ -161,4 +187,109 @@ func PlanSequence(d *sequence.Definition, invocationDir, workDirOverride string)
 		sort.Ints(ready)
 	}
 	return ordered, nil
+}
+
+func expandCWD(raw string) (string, error) {
+	expanded := raw
+	if expanded == "~" || strings.HasPrefix(expanded, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expanding home directory for cwd %q: %w", raw, err)
+		}
+		if expanded == "~" {
+			expanded = home
+		} else {
+			expanded = filepath.Join(home, expanded[2:])
+		}
+	}
+	var err error
+	expanded, err = expandEnvVars(expanded, raw)
+	if err != nil {
+		return "", err
+	}
+	expanded = filepath.Clean(expanded)
+	if !filepath.IsAbs(expanded) {
+		return "", fmt.Errorf("cwd %q expanded to non-absolute path %q", raw, expanded)
+	}
+	return expanded, nil
+}
+
+func expandEnvVars(s, raw string) (string, error) {
+	if !strings.ContainsRune(s, '$') {
+		return s, nil
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '$' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if s[i+1] == '{' {
+			end := strings.IndexByte(s[i+2:], '}')
+			if end < 0 {
+				return "", fmt.Errorf("unclosed variable reference in cwd %q", raw)
+			}
+			name := s[i+2 : i+2+end]
+			if !isEnvVarName(name) {
+				return "", fmt.Errorf("invalid variable name %q in cwd %q", name, raw)
+			}
+			val, err := lookupNonEmptyEnv(name)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(val)
+			i += 2 + end + 1
+			continue
+		}
+		if isEnvVarStart(s[i+1]) {
+			end := i + 2
+			for end < len(s) && isEnvVarChar(s[end]) {
+				end++
+			}
+			name := s[i+1 : end]
+			val, err := lookupNonEmptyEnv(name)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(val)
+			i = end
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String(), nil
+}
+
+func lookupNonEmptyEnv(name string) (string, error) {
+	val, ok := os.LookupEnv(name)
+	if !ok {
+		return "", fmt.Errorf("environment variable %q is not set", name)
+	}
+	if val == "" {
+		return "", fmt.Errorf("environment variable %q is empty", name)
+	}
+	return val, nil
+}
+
+func isEnvVarName(name string) bool {
+	if len(name) == 0 || !isEnvVarStart(name[0]) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if !isEnvVarChar(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isEnvVarStart(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+}
+
+func isEnvVarChar(c byte) bool {
+	return isEnvVarStart(c) || (c >= '0' && c <= '9')
 }

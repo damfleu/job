@@ -244,3 +244,59 @@ func TestSequenceShowAndListReadFilesWithoutDatabase(t *testing.T) {
 	r = h.runWithEnv(env, "seq", "show", "ci")
 	require.NotZero(t, r.exitCode)
 }
+
+func TestSequenceRunExpandsTildeAndEnvVarCwd(t *testing.T) {
+	h := newHarness(t)
+	homeDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	subDir := filepath.Join(homeDir, "proj")
+	varDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(subDir, 0o700))
+
+	path := h.writeSequenceFile("expanded.toml", `version = 1
+cwd = "~/proj"
+
+[[steps]]
+id = "inherited"
+command = ["pwd"]
+
+[[steps]]
+id = "home"
+command = ["pwd"]
+cwd = "~"
+
+[[steps]]
+id = "env"
+command = ["pwd"]
+cwd = "${JOB_TEST_WORKSPACE}"
+`)
+	// Validate works even when JOB_TEST_WORKSPACE is unset.
+	r := h.run("seq", "validate", path)
+	require.Equal(t, 0, r.exitCode, r.stderr)
+
+	// show --verbose prints the unexpanded paths from the TOML file.
+	r = h.run("seq", "show", "--verbose", "expanded")
+	require.Equal(t, 0, r.exitCode, r.stderr)
+	require.Contains(t, r.stdout, "~/proj")
+	require.Contains(t, r.stdout, "${JOB_TEST_WORKSPACE}")
+
+	// Running without JOB_TEST_WORKSPACE fails preflight with no partial jobs.
+	r = h.runWithEnv(map[string]string{"HOME": homeDir}, "seq", "run", "expanded")
+	require.NotZero(t, r.exitCode)
+	require.Empty(t, r.stdout)
+	completed, err := h.db.ListCompleted(100, "", "")
+	require.NoError(t, err)
+	require.Empty(t, completed)
+
+	// Running with HOME and JOB_TEST_WORKSPACE set executes in expanded directories.
+	r = h.runWithEnv(map[string]string{
+		"HOME":               homeDir,
+		"JOB_TEST_WORKSPACE": varDir,
+	}, "seq", "run", "expanded")
+	jobs := sequenceJobs(h, r)
+	require.Len(t, jobs, 3)
+	require.Equal(t, subDir, jobs[0].WorkDir)
+	require.Equal(t, homeDir, jobs[1].WorkDir)
+	require.Equal(t, varDir, jobs[2].WorkDir)
+}
